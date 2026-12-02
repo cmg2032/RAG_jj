@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>자격길잡이 · 자격증 시험 안내 챗봇</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --ink: #1d2433; --sub: #667085;
+    --line: #e3e6ec; --brand: #2f5bd3; --brand-soft: #eaf0ff;
+    --warn: #b25e09; --warn-soft: #fff4e5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  header { background: var(--card); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+  header .wrap { padding: 18px 16px; }
+  h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--sub); font-size: 14px; }
+
+  #chat { padding: 20px 0 160px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 88%; padding: 12px 14px; border-radius: 12px; line-height: 1.6;
+         font-size: 15px; white-space: pre-wrap; word-break: keep-all; }
+  .user { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
+  .bot { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .bot.refused { background: var(--warn-soft); border-color: #f3d3a8; }
+  .bot .tag { display: inline-block; font-size: 12px; font-weight: 700; color: var(--warn); margin-bottom: 4px; }
+  .bot.loading { color: var(--sub); }
+
+  .sources { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+  .sources summary { cursor: pointer; font-size: 13px; color: var(--brand); font-weight: 600; }
+  .src { margin-top: 8px; padding: 8px 10px; background: var(--bg); border-radius: 8px; font-size: 13px; white-space: normal; }
+  .src b { color: var(--ink); }
+  .src .score { color: var(--sub); font-size: 12px; margin-left: 4px; }
+  .src p { margin: 4px 0 0; color: var(--sub); }
+
+  .welcome { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .welcome h2 { margin: 0 0 6px; font-size: 16px; }
+  .welcome p { margin: 0 0 10px; color: var(--sub); font-size: 14px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .examples button { border: 1px solid var(--line); background: var(--brand-soft); color: var(--brand);
+                     border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+
+  footer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); }
+  footer .wrap { padding: 12px 16px; }
+  form { display: flex; gap: 8px; }
+  textarea { flex: 1; resize: none; height: 48px; padding: 12px; border: 1px solid var(--line);
+             border-radius: 10px; font: inherit; font-size: 15px; }
+  textarea:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+  button.send { border: 0; background: var(--brand); color: #fff; border-radius: 10px; padding: 0 18px;
+                font-size: 15px; font-weight: 600; cursor: pointer; }
+  button.send:disabled { opacity: .5; cursor: default; }
+  .note { margin: 8px 0 0; color: var(--sub); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>자격길잡이</h1>
+    <p>국가기술자격 시험 안내 챗봇 · 큐넷 공개 자료를 근거로 답하고 출처를 함께 보여줍니다</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="chat">
+    <div class="welcome">
+      <h2>무엇이든 물어보세요</h2>
+      <p>시험 과목, 응시자격, 시험 일정을 물어보면 문서에서 근거를 찾아 답해 드려요.</p>
+      <div class="examples">
+        <button type="button">정보처리기사 필기 과목이 뭐야?</button>
+        <button type="button">대학교 졸업예정자도 기사 시험 볼 수 있어?</button>
+        <button type="button">2027년 기사 1회 필기시험은 언제야?</button>
+        <button type="button">한국사능력검정시험 일정 알려줘</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <form id="form">
+      <textarea id="q" placeholder="질문을 입력하세요" maxlength="500"></textarea>
+      <button class="send" id="send" type="submit">전송</button>
+    </form>
+    <p class="note">답변은 참고용이에요. 최종 응시자격과 일정은 큐넷(q-net.or.kr)에서 확인하세요.</p>
+  </div>
+</footer>
+
+<script>
+  // API Gateway 호출 주소
+  const API_URL = "https://9s620vqzs8.execute-api.ap-northeast-2.amazonaws.com/default/ask";
+
+  const chat = document.getElementById("chat");
+  const form = document.getElementById("form");
+  const input = document.getElementById("q");
+  const sendBtn = document.getElementById("send");
+
+  const add = (cls, text) => {
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    el.textContent = text;
+    chat.appendChild(el);
+    el.scrollIntoView({ behavior: "smooth", block: "end" });
+    return el;
+  };
+
+  const renderAnswer = (el, data) => {
+    el.className = "msg bot" + (data.refused ? " refused" : "");
+    el.textContent = "";
+    if (data.refused) {
+      const tag = document.createElement("div");
+      tag.className = "tag";
+      tag.textContent = "근거 부족 · 답변 불가";
+      el.appendChild(tag);
+    }
+    el.appendChild(document.createTextNode(data.answer || data.error || "응답이 비어 있어요."));
+
+    if (!data.refused && Array.isArray(data.sources) && data.sources.length) {
+      const box = document.createElement("details");
+      box.className = "sources";
+      const sum = document.createElement("summary");
+      sum.textContent = `출처 ${data.sources.length}건 보기`;
+      box.appendChild(sum);
+      data.sources.forEach((s) => {
+        const item = document.createElement("div");
+        item.className = "src";
+        const title = document.createElement("b");
+        title.textContent = `[${s.no}] ${s.source}`;
+        const score = document.createElement("span");
+        score.className = "score";
+        score.textContent = `유사도 ${s.score}`;
+        const ex = document.createElement("p");
+        ex.textContent = (s.excerpt || "").replace(/\s+/g, " ").trim() + "…";
+        item.append(title, score, ex);
+        box.appendChild(item);
+      });
+      el.appendChild(box);
+    }
+  };
+
+  const ask = async (question) => {
+    question = question.trim();
+    if (!question) return;
+    add("user", question);
+    input.value = "";
+    sendBtn.disabled = true;
+    const pending = add("bot loading", "문서를 찾아보는 중이에요…");
+    try {
+      const res = await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const data = await res.json().catch(() => ({ error: `서버 응답을 읽지 못했어요 (HTTP ${res.status})` }));
+      if (!res.ok && !data.answer) data.error = data.error || `오류가 발생했어요 (HTTP ${res.status})`;
+      renderAnswer(pending, data);
+    } catch (e) {
+      renderAnswer(pending, { error: "서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요." });
+      console.error(e);
+    } finally {
+      sendBtn.disabled = false;
+      input.focus();
+      pending.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  };
+
+  form.addEventListener("submit", (e) => { e.preventDefault(); ask(input.value); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(input.value); }
+  });
+  document.querySelectorAll(".examples button").forEach((b) =>
+    b.addEventListener("click", () => ask(b.textContent)));
+</script>
+</body>
+</html>
