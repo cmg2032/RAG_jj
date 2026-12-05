@@ -38,3 +38,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# 4주차 트래픽 테스트 결과
+tools/traffic_result_*.csv

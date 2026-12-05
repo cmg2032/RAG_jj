@@ -61,6 +61,14 @@ export const handler = async (event) => {
   if (!question) return reply(400, { error: "질문을 입력해 주세요." });
   if (question.length > 500) return reply(400, { error: "질문은 500자 이내로 입력해 주세요." });
 
+  // 4주차 모니터링용: 단계별 소요 시간과 결과를 한 줄 JSON 로그로 남김 (CloudWatch Logs Insights에서 집계)
+  const t0 = Date.now();
+  let retrieveMs = 0, generateMs = 0, topScore = 0, usage = {};
+  const logResult = (extra) => console.log(JSON.stringify({
+    type: "ask_result", question, topScore: Number(topScore.toFixed(3)), retrieveMs, generateMs,
+    totalMs: Date.now() - t0, inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, ...extra,
+  }));
+
   try {
     // 2. Knowledge Base 검색
     const retrieved = await agentClient.send(new RetrieveCommand({
@@ -68,6 +76,7 @@ export const handler = async (event) => {
       retrievalQuery: { text: question },
       retrievalConfiguration: { vectorSearchConfiguration: { numberOfResults: TOP_K } },
     }));
+    retrieveMs = Date.now() - t0;
 
     const chunks = (retrieved.retrievalResults ?? []).map((r, i) => ({
       no: i + 1,
@@ -76,11 +85,12 @@ export const handler = async (event) => {
       source: fileName(r.location?.s3Location?.uri),
     }));
 
-    const topScore = chunks.length ? Math.max(...chunks.map((c) => c.score)) : 0;
+    topScore = chunks.length ? Math.max(...chunks.map((c) => c.score)) : 0;
     console.log(JSON.stringify({ question, topScore, scores: chunks.map((c) => [c.source, c.score]) }));
 
     // 3. 근거 부족 판단: 모델을 부르지 않고 바로 안내
     if (!chunks.length || topScore < MIN_SCORE) {
+      logResult({ refused: true, refusedBy: "score", sources: [] });
       return reply(200, {
         answer: `제공된 문서에서 해당 내용을 찾지 못했습니다. ${CONTACT}로 문의해 주세요.`,
         refused: true,
@@ -92,17 +102,20 @@ export const handler = async (event) => {
 
     // 4. 답변 생성
     const docs = chunks.map((c) => `[${c.no}] (${c.source})\n${c.text}`).join("\n\n");
+    const tGen = Date.now();
     const result = await modelClient.send(new ConverseCommand({
       modelId: MODEL_ID,
       system: [{ text: SYSTEM_PROMPT }],
       messages: [{ role: "user", content: [{ text: `[문서]\n${docs}\n\n[질문]\n${question}` }] }],
       inferenceConfig: { maxTokens: 800, temperature: 0.2 },
     }));
+    generateMs = Date.now() - tGen;
+    usage = result.usage ?? {};
     const answer = result.output?.message?.content?.map((p) => p.text ?? "").join("").trim() || "답변을 생성하지 못했습니다.";
 
     // 4-1. 모델이 문서에서 답을 찾지 못했다고 하면 거절로 처리 (점수 기준을 통과한 관련 없는 질문을 한 번 더 걸러냄)
     if (answer.includes("찾지 못했습니다")) {
-      console.log(JSON.stringify({ question, refusedBy: "model", topScore }));
+      logResult({ refused: true, refusedBy: "model", sources: [] });
       return reply(200, {
         answer: `제공된 문서에서 해당 내용을 찾지 못했습니다. ${CONTACT}로 문의해 주세요.`,
         refused: true,
@@ -113,6 +126,7 @@ export const handler = async (event) => {
     }
 
     // 5. 답변 + 출처 반환
+    logResult({ refused: false, sources: [...new Set(chunks.map((c) => c.source))] });
     return reply(200, {
       answer,
       refused: false,
@@ -126,6 +140,7 @@ export const handler = async (event) => {
     });
   } catch (err) {
     console.error(err);
+    logResult({ error: err.name });
     return reply(500, { error: "답변 생성 중 오류가 발생했습니다.", detail: err.name });
   }
 };
